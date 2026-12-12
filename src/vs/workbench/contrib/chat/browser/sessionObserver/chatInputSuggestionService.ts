@@ -7,7 +7,7 @@ import { disposableTimeout } from '../../../../../base/common/async.js';
 import { CancellationToken } from '../../../../../base/common/cancellation.js';
 import { Emitter, Event } from '../../../../../base/common/event.js';
 import { Disposable, DisposableMap, DisposableStore, MutableDisposable, toDisposable } from '../../../../../base/common/lifecycle.js';
-import { getOrSet, ResourceMap } from '../../../../../base/common/map.js';
+import { getOrSet, ResourceMap, ResourceSet } from '../../../../../base/common/map.js';
 import { autorun } from '../../../../../base/common/observable.js';
 import { Schemas } from '../../../../../base/common/network.js';
 import { isEqual } from '../../../../../base/common/resources.js';
@@ -19,11 +19,12 @@ import { ITextModel } from '../../../../../editor/common/model.js';
 import { ILanguageFeaturesService } from '../../../../../editor/common/services/languageFeatures.js';
 import { InlineCompletionsController } from '../../../../../editor/contrib/inlineCompletions/browser/controller/inlineCompletionsController.js';
 import { ChatRequestQueueKind, IChatService } from '../../common/chatService/chatService.js';
-import { ChatInputSuggestionState, IChatInputAnswerSurface, IChatInputSuggestion, IChatInputSuggestionEvent, IChatInputSuggestionQuestionAnswer, IChatInputSuggestionService, IChatRequestSubmission, suggestedAnswerForQuestion } from '../../common/sessionObserver/chatSessionObserver.js';
+import { ChatInputSuggestionState, IChatInputAnswerSurface, IChatInputSuggestion, IChatInputSuggestionEvent, IChatInputSuggestionQuestionAnswer, IChatInputSuggestionService, IChatRequestSubmission, NextActionPredictionEnabledSettingId, suggestedAnswerForQuestion } from '../../common/sessionObserver/chatSessionObserver.js';
 import { IChatWidget, IChatWidgetService } from '../chat.js';
 import { CHAT_QUESTION_ANSWER_SCHEME } from '../widget/chatContentParts/chatQuestionAnswerEditor.js';
 import { chatInputInlineCompletionsSetting } from '../widget/input/editor/chatInputInlineSuggestions.js';
 import { IConfigurationService } from '../../../../../platform/configuration/common/configuration.js';
+import { ChatAIDisabledSettingId } from '../../../../../platform/chat/common/chatSettings.js';
 import { KeyCode } from '../../../../../base/common/keyCodes.js';
 import { ContextKeyExpr } from '../../../../../platform/contextkey/common/contextkey.js';
 import { KeybindingsRegistry, KeybindingWeight } from '../../../../../platform/keybinding/common/keybindingsRegistry.js';
@@ -176,6 +177,17 @@ export class ChatInputSuggestionService extends Disposable implements IChatInput
 				this.restore(session);
 			}
 		}));
+
+		// Turned off, Next Action Prediction offers nothing more, not even what an open question or review showed.
+		this._register(configurationService.onDidChangeConfiguration(e => {
+			if ((e.affectsConfiguration(NextActionPredictionEnabledSettingId) || e.affectsConfiguration(ChatAIDisabledSettingId))
+				&& (configurationService.getValue(NextActionPredictionEnabledSettingId) !== true || configurationService.getValue(ChatAIDisabledSettingId) === true)) {
+				for (const session of new ResourceSet([...this.entries.keys(), ...this.answerSurfaces.keys()])) {
+					this.answerSurfaces.get(session)?.forEach(surface => surface.shown = undefined);
+					this.setSuggestion(session, undefined);
+				}
+			}
+		}));
 	}
 
 	private readonly widgetListeners = this._register(new DisposableMap<IChatWidget>());
@@ -244,7 +256,7 @@ export class ChatInputSuggestionService extends Disposable implements IChatInput
 
 	setSuggestion(session: URI, suggestion: IChatInputSuggestion | undefined): void {
 		if (suggestion) {
-			this.entries.set(session, { suggestion, shown: false });
+			this.entries.set(session, { suggestion, shown: false, ...(suggestion.taken ? { accepted: true } : {}) });
 		} else {
 			this.entries.delete(session);
 		}
@@ -421,10 +433,11 @@ export class ChatInputSuggestionService extends Disposable implements IChatInput
 			entry = this.composerEntry(session);
 			text = entry && suggestionText(entry.suggestion);
 		}
-		if (!entry || entry.dismissed || !text) {
+		const current = model.getValue();
+		// A reply the user took and then cleared isn't offered again, as one they dismissed isn't.
+		if (!entry || entry.dismissed || !text || (!question && entry.accepted && !current.trim())) {
 			return undefined;
 		}
-		const current = model.getValue();
 		const end = model.getFullModelRange().getEndPosition();
 		if (!position.equals(end)) {
 			return undefined;

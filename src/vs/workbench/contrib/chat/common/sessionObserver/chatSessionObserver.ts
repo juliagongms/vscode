@@ -24,6 +24,8 @@ export interface IChatInputSuggestionQuestionAnswer {
 export interface IChatInputSuggestion {
 	readonly id: string;
 	readonly text?: string;
+	/** The user took it with Tab before, as in a window since reloaded: it isn't offered again over an empty input. */
+	readonly taken?: boolean;
 	readonly answer?: {
 		readonly questionId?: string;
 		readonly reviewId?: string;
@@ -156,6 +158,9 @@ export interface IChatSuggestedRequestService {
 }
 
 export const NextActionPredictionEnabledSettingId = 'chat.nextActionPrediction.enabled';
+/** Asks Next Action Prediction for a suggestion for the focused chat input now. */
+export const NextActionPredictionSuggestCommandId = 'chat.nextActionPrediction.suggest';
+export const NextActionPredictionSuggestOnRequestSettingId = 'chat.nextActionPrediction.suggest.onRequest';
 export const NextActionPredictionNotificationsSettingId = 'chat.nextActionPrediction.notifications.enabled';
 export const NextActionPredictionHarnessAnswerQuestionsSettingId = 'chat.nextActionPrediction.harness.answerQuestions';
 export const NextActionPredictionHarnessApplySteersSettingId = 'chat.nextActionPrediction.harness.applySteers';
